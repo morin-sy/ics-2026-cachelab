@@ -56,11 +56,85 @@ static void usage(const char *prog)
  * If verbose is set, append " hit", " miss", or " miss eviction" without
  * a newline. replay() prints the trace entry and the trailing newline.
  */
+
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    /* 1. Extract set index and tag */
+    uint64_t set_index;
+    uint64_t tag;
+
+    if (s == 0) {
+        set_index = 0;
+    } else {
+        uint64_t set_mask = (UINT64_C(1) << s) - 1;
+        set_index = (addr >> b) & set_mask;
+    }
+
+    if (s + b == 64) {
+        tag = 0;
+    } else {
+        tag = addr >> (s + b);
+    }
+
+    /* 2. Find the target set */
+    line_t *set = cache + (size_t)set_index * E;
+
+    /* 3. Find a hit, an empty line, and the LRU line */
+    line_t *empty_line = NULL;
+    line_t *lru_line = NULL;
+
+    for (int i = 0; i < E; i++) {
+        line_t *line = &set[i];
+
+        if (line->valid && line->tag == tag) {
+            /* Cache hit */
+            hits++;
+            tick++;
+            line->last_used = tick;
+
+            if (verbose)
+                printf(" hit");
+
+            return;
+        }
+
+        if (!line->valid) {
+            if (empty_line == NULL)
+                empty_line = line;
+        } else {
+            if (lru_line == NULL ||
+                line->last_used < lru_line->last_used) {
+                lru_line = line;
+            }
+        }
+    }
+
+    /* 4. Cache miss */
+    misses++;
+    tick++;
+
+    if (verbose)
+        printf(" miss");
+
+    /* 5. Use an empty line if available */
+    if (empty_line != NULL) {
+        empty_line->valid = 1;
+        empty_line->tag = tag;
+        empty_line->last_used = tick;
+        return;
+    }
+
+    /* 6. Otherwise, evict the LRU line */
+    evictions++;
+
+    lru_line->valid = 1;
+    lru_line->tag = tag;
+    lru_line->last_used = tick;
+
+    if (verbose)
+        printf(" eviction");
 }
+
 
 /* replay - run every data access in the trace through the cache */
 static void replay(FILE *fp)
